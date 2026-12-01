@@ -76,6 +76,16 @@ test("material checklist preserves absence and rejects unsupported media or unkn
   assert.deepEqual(empty.groups.map(group=>group.items.length),[0,0,0,0]);
   assert.deepEqual([empty.total,empty.source_reported_complete],[0,false]);
 });
+test("material checklist requires an exact source product ID before returning any media", () => {
+  const sourceWith = product_id => ({platform:"doudian",product_id});
+  for(const source of [{platform:"doudian"},sourceWith(undefined),sourceWith(null),sourceWith(1234),sourceWith(""),sourceWith("00 1234")]){
+    const input={schema_version:1,source,media:{main_images:[asset()]}};
+    const result=core.prepareMaterialChecklist(input);
+    assert.deepEqual([result.ok,result.groups,result.total],[false,[],0]);
+    assert(result.issues.some(entry=>entry.path==="source.product_id"));
+    assert.equal(core.normalizePackage(input).product,null);
+  }
+});
 
 test("CommonJS and UMD expose a frozen pure API", () => {
   assert(Object.isFrozen(core)); assert(Object.isFrozen(core.LIMITS)); assert(Object.isFrozen(core.STATES));

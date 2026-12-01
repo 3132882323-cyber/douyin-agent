@@ -148,8 +148,12 @@
       if (!SOURCE_KINDS.includes(kind)) issue(issues, "source.source_kind", "unsupported_source_kind", "该来源类型没有已接入的资料适配器；不转换成抖店后台商品。");
       else out.source_kind = kind;
     }
-    if (!has(value, "product_id")) issue(issues, "source.product_id", "field_required", "必须提供精确来源商品 ID。");
-    optionalText(value, out, "product_id", path, issues, 128, true);
+    const productId = own(value, "product_id");
+    if (productId === undefined) issue(issues, "source.product_id", "field_required", "必须提供精确来源商品 ID。");
+    else {
+      const exactId = text(productId, "source.product_id", issues, 128, true);
+      if (exactId !== undefined) out.product_id = exactId;
+    }
     for (const key of ["shop_name", "store_key", "context_key"]) optionalText(value, out, key, path, issues, key === "context_key" ? 2000 : 500);
     if (has(value, "source_url") && own(value, "source_url") !== undefined) {
       const parsed = linkCore && typeof linkCore.normalizeLink === "function" ? linkCore.normalizeLink(own(value, "source_url")) : null;
