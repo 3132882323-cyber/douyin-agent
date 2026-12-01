@@ -148,8 +148,12 @@
       if (!SOURCE_KINDS.includes(kind)) issue(issues, "source.source_kind", "unsupported_source_kind", "该来源类型没有已接入的资料适配器；不转换成抖店后台商品。");
       else out.source_kind = kind;
     }
-    if (!has(value, "product_id")) issue(issues, "source.product_id", "field_required", "必须提供精确来源商品 ID。");
-    optionalText(value, out, "product_id", path, issues, 128, true);
+    const productId = own(value, "product_id");
+    if (productId === undefined) issue(issues, "source.product_id", "field_required", "必须提供精确来源商品 ID。");
+    else {
+      const exactId = text(productId, "source.product_id", issues, 128, true);
+      if (exactId !== undefined) out.product_id = exactId;
+    }
     for (const key of ["shop_name", "store_key", "context_key"]) optionalText(value, out, key, path, issues, key === "context_key" ? 2000 : 500);
     if (has(value, "source_url") && own(value, "source_url") !== undefined) {
       const parsed = linkCore && typeof linkCore.normalizeLink === "function" ? linkCore.normalizeLink(own(value, "source_url")) : null;
@@ -251,6 +255,34 @@
       if (out.coverage?.media_complete === true) issue(issues, "coverage.media_complete", "local_media_verification_forbidden", "模板中的素材链接尚未核对，不能标为平台素材已读全。");
     }
     return { ok: !issues.length, product: issues.length ? null : out, issues };
+  }
+  function prepareMaterialChecklist(input) {
+    const checked = normalizePackage(input);
+    if (!checked.ok) return { ok: false, groups: [], total: 0, source_reported_complete: false, issues: checked.issues };
+    const { product } = checked;
+    const specsBySku = new Map();
+    for (const sku of product.skus || []) {
+      if (!sku.sku_id) continue;
+      // Duplicate identity is ambiguous even if its displayed text agrees.
+      if (specsBySku.has(sku.sku_id)) {
+        specsBySku.set(sku.sku_id, null);
+        continue;
+      }
+      const specs = sku.specifications || [];
+      const uniqueNames = new Set(specs.map(spec => spec.name?.trim()));
+      specsBySku.set(sku.sku_id, specs.length > 0 && uniqueNames.size === specs.length
+        && specs.every(spec => spec.name?.trim() && spec.value?.trim()) ? specs : null);
+    }
+    const groups = ["main_images", "detail_images", "sku_images", "videos"].map(role => ({
+      role,
+      items: (product.media?.[role] || []).map((asset, index) => role === "sku_images"
+        ? { ordinal: index + 1, url: asset.url, sku_id: asset.sku_id, specifications: specsBySku.get(asset.sku_id) || null }
+        : { ordinal: index + 1, url: asset.url }),
+    }));
+    return {
+      ok: true, groups, total: groups.reduce((count, group) => count + group.items.length, 0),
+      source_reported_complete: product.coverage?.media_complete === true, issues: [],
+    };
   }
   function mapping(value, path, issues) {
     return array(value, path, LIMITS.mappings, issues, (entry, at) => {
@@ -663,5 +695,5 @@
     return { ok: !issues.length, tasks: issues.length ? [] : tasks, duplicate_count: duplicates, issues };
   }
   function calculatePriceRule(rawMajor,rule){const checked=normalizeConfig({target_platform:'doudian',intent:'preview',price_policy:rule,stock_policy:{mode:'preserve_raw'}});if(!checked.ok)return{ok:false,value:null,issues:checked.issues};const issues=[];if(!decimal(rawMajor,false))issue(issues,'price_raw','price_source_unavailable','原价必须是明确十进制文本，未把空值或未知值补零。');if(issues.length)return{ok:false,value:null,issues};const p=checked.config.price_policy,value=p.mode==='formula'?formulaPrice(rawMajor,p,'price_value',issues):p.mode==='set'?p.value:rawMajor;return{ok:!issues.length,value:issues.length?null:value,issues};}
-  return Object.freeze({ LIMITS, STATES, SOURCE_KINDS, normalizePackage, normalizeConfig, buildPreview, prepareSpecificationSource, dedupKey, createTask, normalizeTask, transitionTask, normalizeResult, createBatch,calculatePriceRule });
+  return Object.freeze({ LIMITS, STATES, SOURCE_KINDS, normalizePackage, normalizeConfig, buildPreview, prepareSpecificationSource, prepareMaterialChecklist, dedupKey, createTask, normalizeTask, transitionTask, normalizeResult, createBatch,calculatePriceRule });
 });
