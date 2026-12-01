@@ -30,12 +30,60 @@ const twoAxes = () => pkg({
   media: { ...pkg().media, sku_images: [{ ...asset("red"), sku_id: "b" }, { ...asset("blue"), sku_id: "a" }] }
 });
 
+test("material checklist preserves purpose, order, exact SKU and original input", () => {
+  const input=twoAxes();
+  input.skus.reverse();
+  input.media.main_images.push(asset("alternate"));
+  input.media.videos=[{url:"https://v3.douyinvod.com/video/main.mp4"}];
+  const before=JSON.stringify(input), result=core.prepareMaterialChecklist(input);
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.groups.map(group=>[group.role,group.items.length]),
+    [["main_images",2],["detail_images",1],["sku_images",2],["videos",1]]);
+  assert.deepEqual(result.groups[0].items,[{ordinal:1,url:asset().url},{ordinal:2,url:asset("alternate").url}]);
+  assert.deepEqual(result.groups[2].items,[
+    {ordinal:1,url:asset("red").url,sku_id:"b",specifications:input.skus[1].specifications},
+    {ordinal:2,url:asset("blue").url,sku_id:"a",specifications:input.skus[0].specifications}
+  ]);
+  assert.equal(result.total,6);
+  assert.equal(result.source_reported_complete,true);
+  assert.equal(JSON.stringify(input),before);
+  assert(!JSON.stringify(result).includes(input.source.shop_name));
+});
+test("material checklist never guesses specifications when identity or names are ambiguous", () => {
+  const input=twoAxes();
+  input.skus.reverse();
+  input.skus.push(structuredClone(input.skus[1]));
+  input.skus[0].specifications=[{name:"颜色",value:"红"},{name:" 颜色 ",value:"蓝"}];
+  input.coverage={media_complete:false};
+  const result=core.prepareMaterialChecklist(input);
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.groups[2].items.map(row=>[row.sku_id,row.specifications]),[["b",null],["a",null]]);
+  assert.equal(result.source_reported_complete,false);
+});
+test("material checklist preserves absence and rejects unsupported media or unknown SKU links", () => {
+  for(const specs of [undefined,[],[{name:"颜色",value:" "}]]){
+    const input=twoAxes();
+    if(specs===undefined)delete input.skus[0].specifications;else input.skus[0].specifications=specs;
+    assert.equal(core.prepareMaterialChecklist(input).groups[2].items[0].specifications,null);
+  }
+  for(const media of [{main_images:[{url:"https://invalid.example/product.jpg"}]},{sku_images:[{...asset("red"),sku_id:"unknown"}]}]){
+    const result=core.prepareMaterialChecklist(pkg({media}));
+    assert.deepEqual([result.ok,result.groups,result.total,result.source_reported_complete],[false,[],0,false]);
+    assert(result.issues.length);
+  }
+  const input=pkg({media:{},coverage:{}});
+  const empty=core.prepareMaterialChecklist(input);
+  assert.deepEqual(empty.groups.map(group=>group.items.length),[0,0,0,0]);
+  assert.deepEqual([empty.total,empty.source_reported_complete],[0,false]);
+});
+
 test("CommonJS and UMD expose a frozen pure API", () => {
   assert(Object.isFrozen(core)); assert(Object.isFrozen(core.LIMITS)); assert(Object.isFrozen(core.STATES));
-  for (const name of ["normalizePackage", "normalizeConfig", "buildPreview", "dedupKey", "createTask", "normalizeTask", "transitionTask", "normalizeResult", "createBatch"]) assert.equal(typeof core[name], "function");
+  for (const name of ["normalizePackage", "normalizeConfig", "buildPreview", "prepareMaterialChecklist", "dedupKey", "createTask", "normalizeTask", "transitionTask", "normalizeResult", "createBatch"]) assert.equal(typeof core[name], "function");
   const context = vm.createContext({ URL, DianShelfDetailCore: detailCore, DianShelfToolsCore: linkCore });
   vm.runInContext(fs.readFileSync(require.resolve("./product-move-core.js"), "utf8"), context);
   assert.equal(typeof context.DianProductMoveCore.buildPreview, "function");
+  assert.equal(typeof context.DianProductMoveCore.prepareMaterialChecklist, "function");
   assert.equal(vm.runInContext('DianProductMoveCore.normalizePackage({schema_version:1,source:{platform:"doudian",product_id:"0001"}}).ok', context), true);
 });
 test("normalization preserves exact IDs and raw numeric zero without mutating input", () => {
